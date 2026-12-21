@@ -98,7 +98,7 @@ _MODAL_CLAUSE_RE = re.compile(
     r"(?:^|[,;:]|\b(?:where|that|which|who|when|while|so|because|if|although|and|but|or))\s*"
     r"((?:[A-Za-z][A-Za-z'-]*\s+){0,2}[A-Za-z][A-Za-z'-]*)\s+"
     r"(?:can|could|should|shall|will|would|may|might|must)\s+"
-    r"(?:also\s+|easily\s+|be\s+able\s+to\s+)?",
+    r"(?:(?:also|easily)\s+)?(?:be\s+able\s+to\s+)?",
     re.IGNORECASE,
 )
 _CAUSATIVE_CLAUSE_RE = re.compile(

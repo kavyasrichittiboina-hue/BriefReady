@@ -538,3 +538,54 @@ def test_restaurant_full_workflow_keeps_platform_gap_and_brief_working() -> None
         "platform" in q.question.lower() or "device" in q.question.lower()
         for q in questions.questions
     )
+
+
+def test_modal_with_also_and_be_able_to_confirms_explicit_subject() -> None:
+    """'Customers should also be able to track their orders.' confirms subject with exact offsets."""
+    original = "Customers should also be able to track their orders."
+    reqs = [
+        _req(
+            "REQ-001",
+            "Customers must be able to track their orders.",
+            "track their orders",
+        ),
+        _req(
+            "REQ-002",
+            "Customers must be able to track their orders.",
+            "be able to track their orders",
+        ),
+        _req(
+            "REQ-003",
+            "Customers must be able to track their orders.",
+            "Customers should also be able to track their orders",
+        ),
+    ]
+
+    result = EvidenceValidator().validate(original, reqs)
+
+    assert result.original_request == original
+    assert result.confirmed_count == 3
+    assert result.unclear_count == 0
+    for req, validated in zip(reqs, result.validated_requirements, strict=True):
+        assert validated.classification == RequirementClassification.CONFIRMED
+        assert validated.evidence.is_exact_match is True
+        assert validated.evidence.source_quote == req.evidence_quote
+        assert validated.evidence.start_offset is not None
+        assert validated.evidence.end_offset is not None
+        assert (
+            original[validated.evidence.start_offset : validated.evidence.end_offset]
+            == req.evidence_quote
+        )
+
+    # Wrong subject or unsupported action must still be rejected as UNCLEAR.
+    negative = EvidenceValidator().validate(
+        original,
+        [
+            _req("REQ-004", "Admins must be able to track their orders.", "track their orders"),
+            _req("REQ-005", "Customers must be able to cancel their orders.", "track their orders"),
+        ],
+    )
+    assert negative.confirmed_count == 0
+    assert negative.unclear_count == 2
+    for item in negative.validated_requirements:
+        assert any(i.code == EvidenceIssueCode.UNSUPPORTED_DETAILS for i in item.issues)
