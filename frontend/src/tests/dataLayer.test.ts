@@ -29,14 +29,41 @@ describe("production API URL normalization", () => {
   it("uses the exact Render API base without duplicated prefixes", () => {
     expect(normalizeApiBaseUrl("https://briefready-evcm.onrender.com"))
       .toBe("https://briefready-evcm.onrender.com/api/v1");
+    expect(normalizeApiBaseUrl("https://briefready-evcm.onrender.com/"))
+      .toBe("https://briefready-evcm.onrender.com/api/v1");
     expect(normalizeApiBaseUrl("https://briefready-evcm.onrender.com/api/v1"))
       .toBe("https://briefready-evcm.onrender.com/api/v1");
     expect(normalizeApiBaseUrl("https://briefready-evcm.onrender.com/api/v1/analyze"))
       .toBe("https://briefready-evcm.onrender.com/api/v1");
+    expect(normalizeApiBaseUrl("  https://briefready-evcm.onrender.com/api/v1/  "))
+      .toBe("https://briefready-evcm.onrender.com/api/v1");
   });
 
-  it("uses the local Vite proxy when no environment value is configured", () => {
+  it("uses the local Vite proxy when no environment value is configured in dev", () => {
     expect(normalizeApiBaseUrl(undefined)).toBe("/api/v1");
+    expect(normalizeApiBaseUrl("   ")).toBe("/api/v1");
+  });
+
+  it("rejects missing API base URL when explicit production URL is required", () => {
+    expect(() => normalizeApiBaseUrl(undefined, { requireExplicitUrl: true }))
+      .toThrow(/VITE_API_BASE_URL is not configured for production/i);
+    expect(() => normalizeApiBaseUrl("   ", { requireExplicitUrl: true }))
+      .toThrow(/VITE_API_BASE_URL is not configured for production/i);
+  });
+
+  it("rejects Render deployment log text and malformed URLs", () => {
+    expect(() =>
+      normalizeApiBaseUrl(
+        "==> Available at your primary URL https://briefready-evcm.onrender.com",
+        { requireExplicitUrl: true },
+      ),
+    ).toThrow(/whitespace or deployment log text/i);
+    expect(() => normalizeApiBaseUrl("briefready-evcm.onrender.com"))
+      .toThrow(/must start with https:\/\/ or http:\/\//i);
+    expect(() => normalizeApiBaseUrl("ftp://briefready-evcm.onrender.com"))
+      .toThrow(/must start with https:\/\/ or http:\/\//i);
+    expect(() => normalizeApiBaseUrl("https://briefready-evcm.onrender.com?foo=bar"))
+      .toThrow(/must not include credentials, query parameters, or URL fragments/i);
   });
 });
 

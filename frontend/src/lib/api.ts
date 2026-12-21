@@ -2,27 +2,103 @@ import axios from "axios";
 
 export const REQUEST_TIMEOUT_MS = 120_000;
 
-const configuredApiBaseUrl = (
-  import.meta.env.VITE_API_BASE_URL as string | undefined
-)?.trim();
-export function normalizeApiBaseUrl(value: string | undefined): string {
-  if (!value) return "/api/v1";
-
-  let normalized = value.replace(/\/+$/, "");
-  normalized = normalized.replace(/\/api\/v1\/analyze$/i, "");
-  normalized = normalized.replace(/\/api\/v1$/i, "");
-  normalized = normalized.replace(/\/+$/, "");
-
-  return `${normalized}/api/v1`;
+export interface NormalizeApiBaseUrlOptions {
+  /** Require an explicit absolute http(s) origin instead of falling back to /api/v1. */
+  requireExplicitUrl?: boolean;
 }
 
-export const API_BASE_URL = normalizeApiBaseUrl(configuredApiBaseUrl);
+const API_BASE_SUFFIX_RE = /\/api\/v1(?:\/analyze)?$/i;
 
-export const api = axios.create({
-  baseURL: API_BASE_URL,
-  timeout: REQUEST_TIMEOUT_MS,
-  headers: { "Content-Type": "application/json" },
-});
+function normalizePathname(pathname: string): string {
+  const withoutTrailingSlash = pathname.replace(/\/+$/, "");
+  const withoutApiSuffix = withoutTrailingSlash.replace(API_BASE_SUFFIX_RE, "");
+  return withoutApiSuffix.replace(/\/+$/, "");
+}
+
+export function normalizeApiBaseUrl(
+  value: string | undefined,
+  options: NormalizeApiBaseUrlOptions = {},
+): string {
+  const trimmed = value?.trim() ?? "";
+
+  if (!trimmed) {
+    if (options.requireExplicitUrl) {
+      throw new Error(
+        "VITE_API_BASE_URL is not configured for production. " +
+          "Set it in Vercel to the backend origin (for example: https://briefready-evcm.onrender.com).",
+      );
+    }
+    return "/api/v1";
+  }
+
+  if (/\s/.test(trimmed) || trimmed.includes("==>")) {
+    throw new Error(
+      "VITE_API_BASE_URL is malformed and contains whitespace or deployment log text. " +
+        "Set only the backend URL (for example: https://briefready-evcm.onrender.com).",
+    );
+  }
+
+  if (!/^https?:\/\//i.test(trimmed)) {
+    throw new Error(
+      "VITE_API_BASE_URL must start with https:// or http://. " +
+        "Set only the backend URL (for example: https://briefready-evcm.onrender.com).",
+    );
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      "VITE_API_BASE_URL is not a valid URL. " +
+        "Set only the backend URL (for example: https://briefready-evcm.onrender.com).",
+    );
+  }
+
+  if (!parsed.hostname || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
+    throw new Error(
+      "VITE_API_BASE_URL must be a valid http(s) URL with a hostname. " +
+        "Set only the backend URL (for example: https://briefready-evcm.onrender.com).",
+    );
+  }
+
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error(
+      "VITE_API_BASE_URL must not include credentials, query parameters, or URL fragments.",
+    );
+  }
+
+  const basePath = normalizePathname(parsed.pathname);
+  return `${parsed.origin}${basePath}/api/v1`;
+}
+
+function resolveConfiguredApiBaseUrl(): {
+  baseUrl: string;
+  configError: string | null;
+} {
+  const configured = import.meta.env.VITE_API_BASE_URL as string | undefined;
+  try {
+    return {
+      baseUrl: normalizeApiBaseUrl(configured, {
+        requireExplicitUrl: import.meta.env.PROD,
+      }),
+      configError: null,
+    };
+  } catch (error) {
+    return {
+      baseUrl: "",
+      configError:
+        error instanceof Error
+          ? error.message
+          : "VITE_API_BASE_URL is missing or invalid.",
+    };
+  }
+}
+
+const resolvedApiConfig = resolveConfiguredApiBaseUrl();
+
+export const API_BASE_URL = resolvedApiConfig.baseUrl;
+export const API_CONFIG_ERROR = resolvedApiConfig.configError;
 
 export class ApiError extends Error {
   constructor(
@@ -34,6 +110,19 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 }
+
+export const api = axios.create({
+  baseURL: API_BASE_URL,
+  timeout: REQUEST_TIMEOUT_MS,
+  headers: { "Content-Type": "application/json" },
+});
+
+api.interceptors.request.use((config) => {
+  if (API_CONFIG_ERROR) {
+    return Promise.reject(new ApiError("configuration_error", API_CONFIG_ERROR));
+  }
+  return config;
+});
 
 interface ErrorBody {
   error?: { code?: unknown; message?: unknown; details?: { msg?: unknown }[] };
