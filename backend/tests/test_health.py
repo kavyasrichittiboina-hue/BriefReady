@@ -78,6 +78,32 @@ def test_cors_origins_configurable_via_env(monkeypatch: pytest.MonkeyPatch) -> N
     ]
 
 
+def test_deployed_vercel_origin_is_permitted_by_default(test_settings: Settings) -> None:
+    isolated_app = create_app(
+        settings=test_settings.model_copy(
+            update={
+                "cors_origins": [
+                    "http://localhost:5173",
+                    "https://brief-ready-seven-kappa.vercel.app",
+                ]
+            }
+        )
+    )
+    with TestClient(isolated_app) as test_client:
+        preflight = test_client.options(
+            "/api/v1/analyze",
+            headers={
+                "Origin": "https://brief-ready-seven-kappa.vercel.app",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+    assert preflight.status_code == 200
+    assert (
+        preflight.headers.get("access-control-allow-origin")
+        == "https://brief-ready-seven-kappa.vercel.app"
+    )
+
+
 def test_cors_rejects_wildcard_origin() -> None:
     """Wildcard '*' origin is rejected to avoid unsafe credentials configuration."""
     with pytest.raises(ValidationError):

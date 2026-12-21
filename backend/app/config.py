@@ -15,7 +15,10 @@ ENV_FILE = BACKEND_DIR / ".env"
 # Load local .env if present without overriding real environment variables.
 load_dotenv(dotenv_path=ENV_FILE, override=False)
 
-DEFAULT_CORS_ORIGINS: tuple[str, ...] = ("http://localhost:5173",)
+DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
+    "http://localhost:5173",
+    "https://brief-ready-seven-kappa.vercel.app",
+)
 ALLOWED_CORS_METHODS: tuple[str, ...] = (
     "GET",
     "POST",

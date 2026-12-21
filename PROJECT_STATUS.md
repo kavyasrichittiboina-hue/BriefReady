@@ -22,6 +22,14 @@ Last updated: 2026-12-21
 - [x] Backend complete suite: 128 passed, 1 warning.
 
 ### Deployment Pre-Flight Audit
+- [x] Corrected frontend API base normalization to prevent `/api/v1` duplication.
+- [x] Added production API origin `https://briefready-evcm.onrender.com`.
+- [x] Added Vercel API proxy rewrites and SPA fallback at repository and frontend roots.
+- [x] Verified live backend route returns POST 422 validation at the exact analyze endpoint.
+- [x] Verified live backend CORS allows `https://brief-ready-seven-kappa.vercel.app`.
+- [x] Frontend suite: 30 passed.
+- [x] Backend suite: 129 passed, 1 warning.
+- [x] Frontend production build passed.
 - [x] Backend CORS, health, OpenAPI, and environment loading verified.
 - [x] Frontend API base supports `VITE_API_BASE_URL` in production.
 - [x] Added `vercel.json` SPA fallback for direct and refreshed routes.

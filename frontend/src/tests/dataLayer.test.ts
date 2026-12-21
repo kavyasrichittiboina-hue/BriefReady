@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { AxiosError, CanceledError, type AxiosResponse } from "axios";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAnalysis } from "@/hooks/useAnalysis";
-import { api, toApiError } from "@/lib/api";
+import { api, normalizeApiBaseUrl, toApiError } from "@/lib/api";
 import { locateQuote } from "@/lib/offsets";
 import { MAX_REQUEST_LENGTH, requestSchema } from "@/schemas/requestSchema";
 import { analyzeRequest } from "@/services/analysisService";
@@ -22,6 +22,21 @@ describe("request validation", () => {
     expect(valid(" \n ")).toBe(false);
     expect(valid("😀".repeat(MAX_REQUEST_LENGTH))).toBe(true);
     expect(valid("a".repeat(MAX_REQUEST_LENGTH + 1))).toBe(false);
+  });
+});
+
+describe("production API URL normalization", () => {
+  it("uses the exact Render API base without duplicated prefixes", () => {
+    expect(normalizeApiBaseUrl("https://briefready-evcm.onrender.com"))
+      .toBe("https://briefready-evcm.onrender.com/api/v1");
+    expect(normalizeApiBaseUrl("https://briefready-evcm.onrender.com/api/v1"))
+      .toBe("https://briefready-evcm.onrender.com/api/v1");
+    expect(normalizeApiBaseUrl("https://briefready-evcm.onrender.com/api/v1/analyze"))
+      .toBe("https://briefready-evcm.onrender.com/api/v1");
+  });
+
+  it("uses the local Vite proxy when no environment value is configured", () => {
+    expect(normalizeApiBaseUrl(undefined)).toBe("/api/v1");
   });
 });
 

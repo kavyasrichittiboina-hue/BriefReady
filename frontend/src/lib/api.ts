@@ -5,12 +5,21 @@ export const REQUEST_TIMEOUT_MS = 120_000;
 const configuredApiBaseUrl = (
   import.meta.env.VITE_API_BASE_URL as string | undefined
 )?.trim();
-const apiBaseUrl = configuredApiBaseUrl
-  ? `${configuredApiBaseUrl.replace(/\/+$/, "")}/api/v1`
-  : "/api/v1";
+export function normalizeApiBaseUrl(value: string | undefined): string {
+  if (!value) return "/api/v1";
+
+  let normalized = value.replace(/\/+$/, "");
+  normalized = normalized.replace(/\/api\/v1\/analyze$/i, "");
+  normalized = normalized.replace(/\/api\/v1$/i, "");
+  normalized = normalized.replace(/\/+$/, "");
+
+  return `${normalized}/api/v1`;
+}
+
+export const API_BASE_URL = normalizeApiBaseUrl(configuredApiBaseUrl);
 
 export const api = axios.create({
-  baseURL: apiBaseUrl,
+  baseURL: API_BASE_URL,
   timeout: REQUEST_TIMEOUT_MS,
   headers: { "Content-Type": "application/json" },
 });
