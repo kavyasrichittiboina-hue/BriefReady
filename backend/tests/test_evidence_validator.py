@@ -368,3 +368,173 @@ def test_original_request_remains_completely_unchanged() -> None:
         [_req("REQ-001", "Track orders.", "Track orders.")],
     )
     assert result.original_request == original
+
+
+RESTAURANT_REQUEST = (
+    "We need a restaurant website where customers can browse menus, place orders, "
+    "and make table reservations. Admins should manage menu items and customer orders."
+)
+
+
+def test_restaurant_example_shared_subjects_all_five_confirmed() -> None:
+    """All five coordinated restaurant requirements confirm with exact offsets."""
+    reqs = [
+        _req(
+            "REQ-001",
+            "Customers can browse menus.",
+            "customers can browse menus",
+        ),
+        _req(
+            "REQ-002",
+            "Customers can place orders.",
+            "place orders",
+        ),
+        _req(
+            "REQ-003",
+            "Customers can make table reservations.",
+            "make table reservations",
+        ),
+        _req(
+            "REQ-004",
+            "Admins can manage menu items.",
+            "manage menu items",
+        ),
+        _req(
+            "REQ-005",
+            "Admins can manage customer orders.",
+            "customer orders",
+        ),
+    ]
+
+    result = EvidenceValidator().validate(RESTAURANT_REQUEST, reqs)
+
+    assert result.original_request == RESTAURANT_REQUEST
+    assert result.confirmed_count == 5
+    assert result.unclear_count == 0
+    assert result.invalid_evidence_count == 0
+
+    for req, validated in zip(reqs, result.validated_requirements, strict=True):
+        assert validated.classification == RequirementClassification.CONFIRMED
+        assert validated.evidence.is_exact_match is True
+        assert validated.evidence.source_quote == req.evidence_quote
+        assert validated.evidence.start_offset is not None
+        assert validated.evidence.end_offset is not None
+        assert (
+            RESTAURANT_REQUEST[validated.evidence.start_offset : validated.evidence.end_offset]
+            == req.evidence_quote
+        )
+        assert validated.unsupported_assumptions == []
+
+    # Requirements that inherited governing clause context explain it transparently.
+    assert "customers" in result.validated_requirements[1].classification_reason.lower()
+    assert "customers" in result.validated_requirements[2].classification_reason.lower()
+    assert "admins" in result.validated_requirements[3].classification_reason.lower()
+    assert "admins" in result.validated_requirements[4].classification_reason.lower()
+    assert "manage" in result.validated_requirements[4].classification_reason.lower()
+
+
+def test_causative_shared_subject_confirmed() -> None:
+    """Coordinated clauses under 'allows <subject> to' inherit the subject."""
+    original = "The portal allows customers to view receipts and update billing addresses."
+    reqs = [
+        _req("REQ-001", "Customers can view receipts.", "view receipts"),
+        _req("REQ-002", "Customers can update billing addresses.", "update billing addresses"),
+    ]
+
+    result = EvidenceValidator().validate(original, reqs)
+    assert result.confirmed_count == 2
+    assert result.unclear_count == 0
+
+
+def test_shared_subject_does_not_cross_sentences_or_allow_unsupported_details() -> None:
+    """Context inheritance never crosses sentences, swaps verbs, or approves invented scope."""
+    reqs = [
+        # Cross-sentence subject ("customers" is only in sentence 1, not sentence 2)
+        _req("REQ-001", "Customers can manage menu items.", "manage menu items"),
+        # Cross-sentence subject ("admins" is only in sentence 2, not sentence 1)
+        _req("REQ-002", "Admins can place orders.", "place orders"),
+        # Verb substitution from earlier coordinated clause ("browse" must not replace "place")
+        _req("REQ-003", "Customers can browse orders.", "place orders"),
+        # Wrong verb on coordinated object ("delete" is not "manage")
+        _req("REQ-004", "Admins can delete customer orders.", "customer orders"),
+        # Genuinely unsupported provider / detail
+        _req("REQ-005", "Customers can place orders using Stripe.", "place orders"),
+    ]
+
+    result = EvidenceValidator().validate(RESTAURANT_REQUEST, reqs)
+
+    assert result.confirmed_count == 0
+    assert result.unclear_count == 5
+    for item in result.validated_requirements:
+        assert item.classification == RequirementClassification.UNCLEAR
+        assert any(i.code == EvidenceIssueCode.UNSUPPORTED_DETAILS for i in item.issues)
+
+
+def test_repeated_quote_selects_occurrence_matching_governing_subject() -> None:
+    """When a quote appears twice, exact offsets reflect the supporting occurrence."""
+    original = (
+        "Customers can view orders. Admins should manage orders and archive reports."
+    )
+    req = _req("REQ-001", "Admins can manage orders.", "manage orders")
+
+    result = EvidenceValidator().validate(original, [req])
+    item = result.validated_requirements[0]
+
+    assert item.classification == RequirementClassification.CONFIRMED
+    assert item.evidence.source_quote == "manage orders"
+    assert item.evidence.start_offset == original.index("manage orders")
+    assert item.evidence.end_offset == item.evidence.start_offset + len("manage orders")
+
+
+def test_restaurant_full_workflow_keeps_platform_gap_and_brief_working() -> None:
+    """Full deterministic pipeline confirms all 5 requirements and flags missing platform."""
+    from app.services.brief_generator import BriefGenerator
+    from app.services.gap_detector import GapDetector
+    from app.services.question_generator import QuestionGenerator
+    from app.services.vague_detector import VagueDetector
+
+    reqs = [
+        _req("REQ-001", "Customers can browse menus.", "customers can browse menus"),
+        _req("REQ-002", "Customers can place orders.", "place orders"),
+        _req("REQ-003", "Customers can make table reservations.", "make table reservations"),
+        _req("REQ-004", "Admins can manage menu items.", "Admins should manage menu items"),
+        _req("REQ-005", "Admins can manage customer orders.", "customer orders"),
+    ]
+    extraction = RequirementExtractionResult(
+        original_request=RESTAURANT_REQUEST,
+        requirements=reqs,
+    )
+
+    evidence = EvidenceValidator().validate_extraction_result(extraction)
+    gap = GapDetector(VagueDetector()).detect(RESTAURANT_REQUEST, reqs)
+    questions = QuestionGenerator().generate(
+        original_request=RESTAURANT_REQUEST,
+        extraction_result=extraction,
+        evidence_validation=evidence,
+        gap_detection=gap,
+    )
+    brief = BriefGenerator().generate(
+        original_request=RESTAURANT_REQUEST,
+        extraction_result=extraction,
+        evidence_result=evidence,
+        gap_result=gap,
+        question_result=questions,
+    )
+
+    assert evidence.confirmed_count == 5
+    assert evidence.unclear_count == 0
+    assert brief.original_request == RESTAURANT_REQUEST
+    assert len(brief.confirmed_requirements) == 5
+    assert len(brief.unclear_requirements) == 0
+    assert len(brief.deliverables) >= 1
+    assert brief.readiness.level is not None
+
+    # Missing platform/devices decision must remain unresolved.
+    all_gap_text = " ".join(
+        f"{d.category.value} {d.description} {d.reason}" for d in gap.missing_decisions
+    ).lower()
+    assert "platform" in all_gap_text or "device" in all_gap_text
+    assert any(
+        "platform" in q.question.lower() or "device" in q.question.lower()
+        for q in questions.questions
+    )

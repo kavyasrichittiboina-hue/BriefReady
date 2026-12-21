@@ -91,6 +91,27 @@ _SPECIFIC_IDENTIFIER_RE = re.compile(
     r"\b(?:[A-Z]{2,}[A-Z0-9]*|[A-Za-z]+\d+[A-Za-z0-9]*|[A-Z][a-z]+[A-Z][A-Za-z0-9]*)\b"
 )
 
+# Governing clause patterns scoped strictly to text BEFORE a quote within the same sentence.
+# Captures the grammatical subject noun phrase immediately preceding a modal/auxiliary
+# or causative verb, plus the trailing predicate text before the coordinated quote.
+_MODAL_CLAUSE_RE = re.compile(
+    r"(?:^|[,;:]|\b(?:where|that|which|who|when|while|so|because|if|although|and|but|or))\s*"
+    r"((?:[A-Za-z][A-Za-z'-]*\s+){0,2}[A-Za-z][A-Za-z'-]*)\s+"
+    r"(?:can|could|should|shall|will|would|may|might|must)\s+"
+    r"(?:also\s+|easily\s+|be\s+able\s+to\s+)?",
+    re.IGNORECASE,
+)
+_CAUSATIVE_CLAUSE_RE = re.compile(
+    r"\b(?:allow|allows|enable|enables|let|lets)\s+"
+    r"((?:[A-Za-z][A-Za-z'-]*\s+){0,2}[A-Za-z][A-Za-z'-]*)\s+"
+    r"(?:to\s+)?",
+    re.IGNORECASE,
+)
+_COORD_SEPARATOR_END_RE = re.compile(r"(?:,\s*(?:and|or)\s+|,\s*|\b(?:and|or)\s+)$", re.IGNORECASE)
+_SUBJECT_DETERMINERS: frozenset[str] = frozenset(
+    {"the", "a", "an", "our", "their", "this", "these", "that", "those", "all", "each", "every"}
+)
+
 
 def _tokenize_words(text: str) -> list[str]:
     return [match.group(0).casefold() for match in _WORD_RE.finditer(text)]
@@ -194,13 +215,110 @@ def _detect_ambiguous_terms(quote: str) -> list[str]:
     return found
 
 
-def _detect_ungrounded_commitments(description: str, evidence_quote: str) -> list[str]:
+def _sentence_bounds(text: str, start: int, end: int) -> tuple[int, int]:
+    """Return [sent_start, sent_end) for the sentence containing text[start:end]."""
+    sent_start = 0
+    for idx in range(start - 1, -1, -1):
+        ch = text[idx]
+        if ch in "!\n\r?":
+            sent_start = idx + 1
+            break
+        if ch == "." and not (
+            0 < idx < len(text) - 1 and text[idx - 1].isdigit() and text[idx + 1].isdigit()
+        ):
+            sent_start = idx + 1
+            break
+
+    sent_end = len(text)
+    for idx in range(end, len(text)):
+        ch = text[idx]
+        if ch in "!\n\r?":
+            sent_end = idx
+            break
+        if ch == "." and not (
+            0 < idx < len(text) - 1 and text[idx - 1].isdigit() and text[idx + 1].isdigit()
+        ):
+            sent_end = idx
+            break
+
+    return sent_start, sent_end
+
+
+def _extract_subject_tokens(subject_phrase: str) -> set[str]:
+    """Extract content tokens from a matched governing grammatical subject phrase."""
+    tokens = _tokenize_words(subject_phrase)
+    # Strip leading determiners/stopwords while preserving actor nouns/modifiers.
+    cleaned = [w for w in tokens if len(w) >= 3 and w not in _SUBJECT_DETERMINERS and w not in _STOPWORDS]
+    return set(cleaned)
+
+
+def _extract_governing_clause_context(
+    original_request: str,
+    span_start: int,
+    span_end: int,
+) -> tuple[set[str], set[str]]:
+    """Extract shared subject (and optional coordinated governing verb) from the same sentence.
+
+    Strictly inspects ONLY text to the LEFT of `span_start` inside the same sentence
+    so it never crosses sentence boundaries or borrows unrelated later clauses.
+    """
+    sent_start, _ = _sentence_bounds(original_request, span_start, span_end)
+    left_context = original_request[sent_start:span_start]
+    if not left_context.strip():
+        return set(), set()
+
+    # Pick the nearest (rightmost) governing modal or causative clause before the quote.
+    candidates: list[re.Match[str]] = [
+        *list(_MODAL_CLAUSE_RE.finditer(left_context)),
+        *list(_CAUSATIVE_CLAUSE_RE.finditer(left_context)),
+    ]
+    if not candidates:
+        return set(), set()
+
+    best = max(candidates, key=lambda m: m.end())
+    subject_tokens = _extract_subject_tokens(best.group(1))
+    if not subject_tokens:
+        return set(), set()
+
+    remainder = left_context[best.end() :]
+    if not remainder.strip():
+        # Quote directly follows "Admins should " -> inherits shared subject only.
+        return subject_tokens, set()
+
+    # Only inherit context across coordination (",", "and", "or") or direct verb prefix.
+    remainder_stripped = remainder.strip()
+    remainder_words = _tokenize_words(remainder_stripped)
+    leading_verb: set[str] = set()
+    if remainder_words:
+        first_word = remainder_words[0]
+        if len(first_word) >= 3 and first_word not in _STOPWORDS:
+            if len(remainder_words) == 1 or _COORD_SEPARATOR_END_RE.search(remainder):
+                leading_verb.add(first_word)
+
+    # Confirm we're actually in a coordinated list or directly after the governing verb.
+    if not (len(remainder_words) == 1 or _COORD_SEPARATOR_END_RE.search(remainder)):
+        return set(), set()
+
+    return subject_tokens, leading_verb
+
+
+def _detect_ungrounded_commitments(
+    description: str,
+    evidence_quote: str,
+    *,
+    inherited_subject_tokens: set[str] | None = None,
+    inherited_verb_tokens: set[str] | None = None,
+) -> tuple[list[str], list[str]]:
     """Detect specific numbers, acronyms/identifiers, or ungrounded content words.
 
     Compares the extracted requirement description strictly against its verified
-    evidence quote (not assumptions or external context).
+    evidence quote, plus optional same-sentence governing clause tokens (shared
+    subject and, only when every quote content word is retained, coordinated verb).
+
+    Returns `(ungrounded_tokens, inherited_tokens_used)`.
     """
     ungrounded: list[str] = []
+    inherited_used: list[str] = []
     seen: set[str] = set()
     ev_casefold = evidence_quote.casefold()
 
@@ -220,14 +338,39 @@ def _detect_ungrounded_commitments(description: str, evidence_quote: str) -> lis
 
     # 3. Meaningful content words absent from the evidence quote.
     ev_words = set(_tokenize_words(evidence_quote))
+    subject_context = inherited_subject_tokens or set()
+
+    # Allow an inherited governing verb only when the description retains every
+    # meaningful word from the quote (preventing a prior clause's verb from
+    # silently replacing a different verb inside the quote).
+    desc_words = set(_tokenize_words(description))
+    quote_words_preserved = all(
+        _word_grounded(q_word, desc_words, description)
+        for q_word in _meaningful_words(evidence_quote)
+    )
+    verb_context = (
+        inherited_verb_tokens
+        if inherited_verb_tokens and quote_words_preserved
+        else set()
+    )
+
     for word in _meaningful_words(description):
         if word in seen:
             continue
-        if not _word_grounded(word, ev_words, description):
-            ungrounded.append(word)
+        if _word_grounded(word, ev_words, description):
+            continue
+        if subject_context and _word_grounded(word, subject_context):
+            inherited_used.append(word)
             seen.add(word)
+            continue
+        if verb_context and _word_grounded(word, verb_context):
+            inherited_used.append(word)
+            seen.add(word)
+            continue
+        ungrounded.append(word)
+        seen.add(word)
 
-    return ungrounded
+    return ungrounded, inherited_used
 
 
 class EvidenceValidator:
@@ -329,11 +472,42 @@ class EvidenceValidator:
                 )
             )
 
-        # Check 3: ungrounded numbers, identifiers, or content words added beyond quote.
-        ungrounded_tokens = _detect_ungrounded_commitments(
-            requirement.description,
-            match.quote,
-        )
+        # Check 3: ungrounded numbers, identifiers, or content words added beyond quote
+        # (allowing same-sentence shared grammatical subjects and coordinated governing verbs).
+        best_span = match.spans[0]
+        ungrounded_tokens: list[str] = []
+        inherited_used: list[str] = []
+        for candidate_span in match.spans:
+            subject_tokens, verb_tokens = _extract_governing_clause_context(
+                original_request,
+                candidate_span.start,
+                candidate_span.end,
+            )
+            cand_ungrounded, cand_inherited = _detect_ungrounded_commitments(
+                requirement.description,
+                match.quote,
+                inherited_subject_tokens=subject_tokens,
+                inherited_verb_tokens=verb_tokens,
+            )
+            if candidate_span is match.spans[0]:
+                best_span = candidate_span
+                ungrounded_tokens = cand_ungrounded
+                inherited_used = cand_inherited
+            elif len(cand_ungrounded) < len(ungrounded_tokens):
+                best_span = candidate_span
+                ungrounded_tokens = cand_ungrounded
+                inherited_used = cand_inherited
+            if not ungrounded_tokens:
+                break
+
+        if best_span is not match.spans[0]:
+            verification = verification.model_copy(
+                update={
+                    "start_offset": best_span.start,
+                    "end_offset": best_span.end,
+                }
+            )
+
         if ungrounded_tokens:
             joined = ", ".join(ungrounded_tokens)
             issues.append(
@@ -370,16 +544,26 @@ class EvidenceValidator:
                 notes=requirement.notes,
             )
 
+        if inherited_used:
+            inherited_list = ", ".join(inherited_used)
+            confirmed_reason = (
+                "Exact verbatim evidence verified in the original request; "
+                f"shared clause context ({inherited_list}) resolved from the same sentence "
+                "with no detected ambiguity or unsupported details."
+            )
+        else:
+            confirmed_reason = (
+                "Exact verbatim evidence verified in the original request with no "
+                "detected ambiguity or unsupported details added in the description."
+            )
+
         return ValidatedRequirement(
             id=effective_id,
             original_id=original_id,
             description=requirement.description,
             category=requirement.category,
             classification=RequirementClassification.CONFIRMED,
-            classification_reason=(
-                "Exact verbatim evidence verified in the original request with no "
-                "detected ambiguity or unsupported details added in the description."
-            ),
+            classification_reason=confirmed_reason,
             evidence=verification,
             issues=issues,
             unsupported_assumptions=[],
