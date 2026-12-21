@@ -1,3 +1,4 @@
+import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -40,11 +41,31 @@ export function CopyBriefButton({
 
   return (
     <div className="flex items-center gap-3">
-      <Button type="button" onClick={() => void copy()} disabled={disabled}>
-        {state === "copied" ? "Copied" : "Copy brief"}
+      <Button
+        type="button"
+        onClick={() => void copy()}
+        disabled={disabled}
+        className={
+          state === "copied"
+            ? "bg-emerald-600 text-white shadow-[0_8px_20px_-6px_rgba(16,185,129,0.5)] hover:bg-emerald-600"
+            : ""
+        }
+        style={state === "copied" ? { backgroundImage: "none" } : undefined}
+      >
+        {state === "copied" ? (
+          <>
+            <Check className="h-4 w-4" aria-hidden="true" />
+            Copied
+          </>
+        ) : (
+          <>
+            <Copy className="h-4 w-4" aria-hidden="true" />
+            Copy brief
+          </>
+        )}
       </Button>
       {state === "error" && (
-        <span role="alert" className="text-sm text-destructive">
+        <span role="alert" className="text-sm font-medium text-destructive">
           Copy failed. Select and copy the brief manually.
         </span>
       )}
