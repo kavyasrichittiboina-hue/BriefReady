@@ -1,5 +1,5 @@
 # BriefReady
-
+ Live Demo link: https://brief-ready-seven-kappa.vercel.app
 > **Turn Vague Requests into Clear Project Briefs.**
 
 AI-Powered Requirements Engineering and Project Readiness Platform built for a national-level hackathon. BriefReady converts vague client project requests into structured, evidence-backed, and editable project briefs.
