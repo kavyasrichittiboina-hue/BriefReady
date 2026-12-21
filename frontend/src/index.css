@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 247 248 250; /* #F7F8FA */
+    --foreground: 16 43 53; /* #102B35 */
+    --card: 255 255 255;
+    --primary: 16 43 53; /* #102B35 */
+    --primary-foreground: 255 255 255;
+    --accent: 107 97 200; /* #6B61C8 */
+    --muted: 236 238 242;
+    --muted-foreground: 76 94 102;
+    --destructive: 180 35 24;
+    --border: 220 225 230;
+    --input: 128 142 150;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-heading;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
